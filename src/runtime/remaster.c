@@ -294,7 +294,13 @@ static void shim_PeekMessageA(void) {
     HWND h = (HWND)(uintptr_t)ARG(1);
     UINT lo = ARG(2), hi = ARG(3), how = ARG(4);
     for (;;) {
-        g_eax = PeekMessageA(m, h, lo, hi, how);
+        /* Without the machine: PeekMessage delivers sent messages (a change of
+         * focus), and Allegro's procedure, run from inside it, can wait on a
+         * lock the main thread holds while that thread waits for the machine. */
+        int held = mach_release();
+        BOOL r = PeekMessageA(m, h, lo, hi, how);
+        mach_reacquire(held);
+        g_eax = r;
         if (!g_eax) break;
         if (m->message == WM_PRESENT_FRAME) {
             if (!(how & PM_REMOVE)) PeekMessageA(m, m->hwnd, WM_PRESENT_FRAME, WM_PRESENT_FRAME, PM_REMOVE);
@@ -306,8 +312,10 @@ static void shim_PeekMessageA(void) {
             if (g_remaster && m->hwnd == dustbowl_window()) feed_input(m);
             break;
         }
+        held = mach_release();
         TranslateMessage(m);
         DispatchMessageA(m);
+        mach_reacquire(held);
     }
     g_esp += 4 + 5 * 4;
 }
@@ -319,8 +327,9 @@ static void shim_GetMessageA(void) {
     HWND h = (HWND)(uintptr_t)ARG(1);
     UINT lo = ARG(2), hi = ARG(3);
     BOOL r;
+    int held;
     for (;;) {
-        int held = mach_release();
+        held = mach_release();
         r = GetMessageA(m, h, lo, hi);
         mach_reacquire(held);
         if (r <= 0) break;
@@ -329,8 +338,10 @@ static void shim_GetMessageA(void) {
             if (g_remaster && m->hwnd == dustbowl_window()) feed_input(m);
             break;
         }
+        held = mach_release();
         TranslateMessage(m);
         DispatchMessageA(m);
+        mach_reacquire(held);
     }
     g_eax = (uint32_t)r;
     g_esp += 4 + 4 * 4;

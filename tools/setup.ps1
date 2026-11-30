@@ -4,7 +4,7 @@
 #   2. your game copied into game\ (found in your Steam libraries, or -Game DIR), its
 #      acsetup.cfg set to the engine's DirectDraw driver (the copy's only: never your install)
 #   3. the engine's image cut from Dustbowl.exe into work\Dustbowl.exe (tools\clib.py --engine)
-#   4. catalogued (work\functions.json) and 5. lifted to C (src\recomp\gen)
+#   4. cataloged (work\functions.json) and 5. lifted to C (src\recomp\gen)
 #   6. built (build\dustbowl.exe) and a shortcut, "Dustbowl (recomp).cmd"
 #
 #   Setup.cmd [-Game DIR] [-Yes] [-Force]
@@ -147,7 +147,7 @@ elseif ((Exec ($py + @('tools\clib.py', '--engine', 'game\Dustbowl.exe', 'work\D
 
 # ---------------------------------------------------------------- catalog, lift
 $env:PCRECOMP = $Pcr
-Step 4 "Cataloguing its functions (one to three minutes)"
+Step 4 "Cataloging its functions (one to three minutes)"
 if ((Test-Path 'work\functions.json') -and -not $Force) { Say "  Already done (skipping)." }
 elseif ((Exec ($py + @("$Pcr\tools\disasm\disasm32.py", 'work\Dustbowl.exe', '-o', 'work\functions.json'))) -ne 0) { Fail "the catalog failed." }
 Step 5 "Lifting it to C (under a minute)"

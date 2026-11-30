@@ -28,7 +28,7 @@ That is months of work. The lifted engine already has them.
 | Piece | What it does | Size |
 |---|---|---|
 | `clib.py` | the CLIB v21 library: list and extract (in this repo now, `tools/clib.py`) | done |
-| `dta.py` | game28.dta: the game setup (resolution, colour depth, options), characters, inventory, views, GUIs, dialogs, the global script, the dialog script, plugins | M |
+| `dta.py` | game28.dta: the game setup (resolution, color depth, options), characters, inventory, views, GUIs, dialogs, the global script, the dialog script, plugins | M |
 | `crm.py` | room files: backgrounds (LZW or RLE), masks (walkable, walk-behind, hotspots, regions), objects, the room script | M |
 | `spr.py` | acsprset.spr and sprindex.dat: sprites (RLE, 32-bit) | S |
 | `scom.py` | SCOM3 reader: code, string table, fixups, imports, exports, sections | S |
@@ -39,7 +39,7 @@ The formats are documented outside the engine: the AGS wiki's file format
 pages, the agsunpack and agsutils tools' notes, and the "AGS file formats"
 write-ups in the AGS forums. **None of the engine's source (Artistic License
 2.0) may be copied into an MIT repo.** Reading its documentation is fine; the
-host's behaviour comes from that, the manual's description of each script
+host's behavior comes from that, the manual's description of each script
 function, and comparison against this repo's lifted engine running the same
 game (a black-box oracle, the same way pcrecomp's difftest compares against
 real hardware).
