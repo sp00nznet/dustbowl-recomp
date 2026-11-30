@@ -1,0 +1,255 @@
+/*
+ * The remaster: Dustbowl's window is pcrecomp's shared presenter (runtime/present,
+ * pcrecomp's docs/PRESENT.md); --classic leaves all of it out.
+ *
+ * The engine's Allegro/DX5 driver draws each frame into an offscreen surface
+ * and blits it to the window's primary. native32 hands the host that blit
+ * (native32_on_present_take): the frame goes to present_show instead, which
+ * takes the game's window over the first time and scales the frame into it
+ * with Direct3D 11:
+ *
+ *   window        resizable, its place remembered, the game's own shape
+ *   F11, Alt+Enter  borderless fullscreen on the window's monitor, and back
+ *   F12           scaling: sharp (sharp-bilinear), smooth, crt, nearest, integer
+ *   F9            color: natural, vivid
+ *   F10           the settings menu (a right-click on the bars too)
+ *   dustbowl.ini  those settings, beside the program
+ *
+ * Allegro's windowed mouse is the cursor's place less the client's origin
+ * (GetCursorPos, ClientToScreen), so GetCursorPos is answered with the screen
+ * point whose client offset is the frame pixel under the real cursor. The
+ * engine's own moves and sizes of the window are ignored once the presenter
+ * has it, and F9-F12 and Alt+Enter come out of its message loop.
+ *
+ * The pad (an Xbox controller) is a pointer: either stick moves it, A is the
+ * left button (walk, act), B the right (the next cursor mode, as in the
+ * game), Y the middle, Start is Esc and Back is Tab (the inventory).
+ */
+#define COBJMACROS
+#include "dustbowl.h"
+#include <ddraw.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "present/present.h"
+#include "present/present_int.h"   /* present_fit: where the picture is in the window */
+
+int g_remaster = 1;
+static present_frame g_frame;   /* the last one shown */
+
+present_hooks present_title = {
+    .name = "Dustbowl (recompiled)",
+    .section = "display",
+    .scale = PRESENT_SHARP,
+    .shape_w = 16, .shape_h = 10,
+};
+
+/* ---- the frame ----------------------------------------------------------- */
+
+static void pad_frame(void);
+
+/* What the window would show: a blit can carry only a rectangle of the
+ * frame, so each blit's rectangle is copied into a mirror of the window and
+ * the mirror is what is shown. */
+static uint8_t* g_mirror;
+static int g_mw, g_mh, g_mbpp;
+
+static int take(void* surface, int version, const void* src_rect) {
+    HWND w = dustbowl_window();
+    IDirectDrawSurface7* s7 = NULL;
+    if (!w) return 0;
+    if (version == 7) IDirectDrawSurface7_AddRef(s7 = (IDirectDrawSurface7*)surface);
+    else IUnknown_QueryInterface((IUnknown*)surface, &IID_IDirectDrawSurface7, (void**)&s7);
+    if (!s7) return 0;
+    DDSURFACEDESC2 d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    int shown = 0;
+    if (SUCCEEDED(IDirectDrawSurface7_Lock(s7, NULL, &d, DDLOCK_WAIT | DDLOCK_READONLY, NULL))) {
+        int bpp = d.ddpfPixelFormat.dwRGBBitCount;
+        if (bpp == 16 || bpp == 32) {
+            int mw = (int)d.dwWidth, mh = (int)d.dwHeight, bytes = bpp / 8;
+            RECT r = { 0, 0, mw, mh };
+            if (!g_mirror || mw != g_mw || mh != g_mh || bpp != g_mbpp) {   /* new: all of it */
+                free(g_mirror);
+                g_mirror = (uint8_t*)malloc((size_t)mw * mh * bytes);
+                g_mw = mw, g_mh = mh, g_mbpp = bpp;
+            } else if (src_rect) {
+                IntersectRect(&r, &r, (const RECT*)src_rect);
+            }
+            for (int y = r.top; g_mirror && y < r.bottom; y++)
+                memcpy(g_mirror + ((size_t)y * mw + r.left) * bytes,
+                       (const uint8_t*)d.lpSurface + (size_t)y * d.lPitch + (size_t)r.left * bytes,
+                       (size_t)(r.right - r.left) * bytes);
+            if (g_mirror) {
+                present_frame f = { g_mirror, mw, mh, bpp, mw * bytes, NULL, 0, 0 };   /* square pixels */
+                g_frame = f;
+                dustbowl_frame(g_mirror, mw, mh, bpp);   /* --shot, --record (host.c) */
+                if (g_remaster) shown = present_show(w, &f);
+            }
+        }
+        IDirectDrawSurface7_Unlock(s7, NULL);
+    }
+    IDirectDrawSurface7_Release(s7);
+    if (shown) pad_frame();
+    return shown;
+}
+
+/* A client point of the game's window in frame pixels, held to the picture. */
+static POINT to_frame(HWND w, POINT p) {
+    int cw, ch;
+    present_rect r;
+    if (!g_present_owns_window || w != dustbowl_window() || g_frame.w <= 0) return p;
+    present_client(&cw, &ch);
+    present_fit(cw, ch, &g_frame, g_present.scale, &r);
+    int dw = r.right - r.left, dh = r.bottom - r.top;
+    if (dw <= 0 || dh <= 0) return p;
+    p.x = (LONG)((long long)(p.x - r.left) * g_frame.w / dw);
+    p.y = (LONG)((long long)(p.y - r.top) * g_frame.h / dh);
+    p.x = p.x < 0 ? 0 : p.x >= g_frame.w ? g_frame.w - 1 : p.x;
+    p.y = p.y < 0 ? 0 : p.y >= g_frame.h ? g_frame.h - 1 : p.y;
+    return p;
+}
+
+/* ---- the game's window calls, once the presenter has the window ---------- */
+
+#define OWNED(h) (g_present_owns_window && (HWND)(uintptr_t)(h) == dustbowl_window())
+
+/* The real cursor's frame pixel, as a screen point over the client's origin. */
+static void shim_GetCursorPos(void) {
+    POINT* p = (POINT*)(uintptr_t)ARG(0);
+    HWND w = dustbowl_window();
+    g_eax = GetCursorPos(p);
+    if (g_eax && p && w && g_present_owns_window) {
+        POINT c = *p, o = { 0, 0 };
+        ScreenToClient(w, &c);
+        c = to_frame(w, c);
+        ClientToScreen(w, &o);
+        p->x = o.x + c.x, p->y = o.y + c.y;
+    }
+    g_esp += 4 + 4;
+}
+
+/* And back: the engine puts the cursor at a frame pixel (mouse.SetPosition). */
+static void shim_SetCursorPos(void) {
+    HWND w = dustbowl_window();
+    int x = (int)ARG(0), y = (int)ARG(1);
+    if (w && g_present_owns_window && g_frame.w > 0) {
+        POINT o = { 0, 0 };
+        int cw, ch;
+        present_rect r;
+        ClientToScreen(w, &o);
+        present_client(&cw, &ch);
+        present_fit(cw, ch, &g_frame, g_present.scale, &r);
+        x = o.x + r.left + (x - o.x) * (r.right - r.left) / g_frame.w;
+        y = o.y + r.top + (y - o.y) * (r.bottom - r.top) / g_frame.h;
+    }
+    g_eax = SetCursorPos(x, y);
+    g_esp += 4 + 2 * 4;
+}
+
+static void shim_MoveWindow(void) {
+    if (OWNED(ARG(0))) g_eax = TRUE;
+    else g_eax = MoveWindow((HWND)(uintptr_t)ARG(0), ARG(1), ARG(2), ARG(3), ARG(4), ARG(5));
+    g_esp += 4 + 6 * 4;
+}
+
+static void shim_SetWindowPos(void) {
+    if (OWNED(ARG(0))) g_eax = TRUE;
+    else g_eax = SetWindowPos((HWND)(uintptr_t)ARG(0), (HWND)(uintptr_t)ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), ARG(6));
+    g_esp += 4 + 7 * 4;
+}
+
+/* F9-F12, Alt+Enter and the menu's right-click are the presenter's alone. */
+static void shim_PeekMessageA(void) {
+    MSG* m = (MSG*)(uintptr_t)ARG(0);
+    for (;;) {
+        g_eax = PeekMessageA(m, (HWND)(uintptr_t)ARG(1), ARG(2), ARG(3), ARG(4));
+        if (!g_eax || !(ARG(4) & PM_REMOVE) || !present_takes_message(m)) break;
+        TranslateMessage(m);
+        DispatchMessageA(m);
+    }
+    g_esp += 4 + 5 * 4;
+}
+
+native32_shim_t g_remaster_shims[] = {
+    { "GetCursorPos", shim_GetCursorPos },
+    { "SetCursorPos", shim_SetCursorPos },
+    { "MoveWindow", shim_MoveWindow },
+    { "SetWindowPos", shim_SetWindowPos },
+    { "PeekMessageA", shim_PeekMessageA },
+};
+int g_remaster_nshims = sizeof g_remaster_shims / sizeof g_remaster_shims[0];
+
+/* ---- the pad ------------------------------------------------------------- */
+
+int g_pad_on = 1;
+static double g_px = -1, g_py = -1;   /* the pad's pointer, in frame pixels */
+static unsigned g_held;
+
+/* The pointer is the real cursor (Allegro reads it), moved to the frame pixel. */
+static void pad_cursor(void) {
+    HWND w = dustbowl_window();
+    POINT o = { 0, 0 };
+    int cw, ch;
+    present_rect r;
+    if (!w) return;
+    ClientToScreen(w, &o);
+    present_client(&cw, &ch);
+    present_fit(cw, ch, &g_frame, g_present.scale, &r);
+    SetCursorPos(o.x + r.left + (int)(g_px * (r.right - r.left) / g_frame.w),
+                 o.y + r.top + (int)(g_py * (r.bottom - r.top) / g_frame.h));
+}
+
+static void pad_button(unsigned down, unsigned up, unsigned bit, DWORD press, DWORD release) {
+    INPUT in = { INPUT_MOUSE };
+    if (!((down | up) & bit)) return;
+    in.mi.dwFlags = down & bit ? press : release;
+    SendInput(1, &in, sizeof in);
+}
+
+static void pad_key(unsigned down, unsigned up, unsigned bit, WORD vk) {
+    INPUT in = { INPUT_KEYBOARD };
+    if (!((down | up) & bit)) return;
+    in.ki.wVk = vk;
+    in.ki.wScan = (WORD)MapVirtualKeyA(vk, 0);
+    in.ki.dwFlags = up & bit ? KEYEVENTF_KEYUP : 0;
+    SendInput(1, &in, sizeof in);
+}
+
+/* Once a frame, on the game's thread. Real input (SendInput): the engine
+ * reads the mouse buttons and keys through DirectInput, which a posted
+ * message does not reach. Only while the game's window is in front. */
+static void pad_frame(void) {
+    present_pad p;
+    HWND w = dustbowl_window();
+    if (!g_pad_on || !w || GetForegroundWindow() != w || !present_pad_read(&p)) return;
+    const double dz = 0.2;
+    double sx = fabs(p.lx) > fabs(p.rx) ? p.lx : p.rx, sy = fabs(p.ly) > fabs(p.ry) ? p.ly : p.ry;
+    if (g_px < 0) g_px = g_frame.w / 2.0, g_py = g_frame.h / 2.0;
+    if (fabs(sx) > dz || fabs(sy) > dz) {
+        double k = g_frame.w / 160.0;   /* a full stick crosses the picture in about 2.5 s */
+        g_px += sx * fabs(sx) * k, g_py += sy * fabs(sy) * k;
+        g_px = g_px < 0 ? 0 : g_px > g_frame.w - 1 ? g_frame.w - 1 : g_px;
+        g_py = g_py < 0 ? 0 : g_py > g_frame.h - 1 ? g_frame.h - 1 : g_py;
+        pad_cursor();
+    }
+    unsigned b = p.buttons, down = b & ~g_held, up = g_held & ~b;
+    if (down & (PRESENT_PAD_A | PRESENT_PAD_B | PRESENT_PAD_Y)) pad_cursor();
+    pad_button(down, up, PRESENT_PAD_A, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP);
+    pad_button(down, up, PRESENT_PAD_B, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP);
+    pad_button(down, up, PRESENT_PAD_Y, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP);
+    pad_key(down, up, PRESENT_PAD_START, VK_ESCAPE);
+    pad_key(down, up, PRESENT_PAD_BACK, VK_TAB);
+    g_held = b;
+}
+
+/* ---- start --------------------------------------------------------------- */
+
+void remaster_start(void) {
+    native32_on_present_take(take);   /* the mirror, in --classic too (for --shot) */
+    if (!g_remaster) return;
+    g_pad_on = present_ini_int("display", "pad", 1) != 0;
+    present_dpi_aware();   /* the window's real pixels: the picture is drawn at them */
+}

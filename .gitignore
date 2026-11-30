@@ -1,0 +1,19 @@
+# Never committed: the game, anything made from it, and build output.
+/game
+/work
+/build*/
+/src/recomp/gen/
+*.exe
+*.dll
+*.vox
+*.dta
+*.crm
+*.bmp
+*.mp4
+*.log
+!/docs/screenshots/*.png
+/shots/
+__pycache__/
+/saves/
+/setup.log
+/Dustbowl (recomp).cmd
