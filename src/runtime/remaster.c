@@ -218,6 +218,74 @@ static void shim_SetWindowPos(void) {
     g_esp += 4 + 7 * 4;
 }
 
+/* The engine reads the mouse buttons and the keyboard through DirectInput,
+ * whose devices only deliver while their window is the foreground one, and
+ * only once Allegro has acquired them again after it came to the front: a
+ * real click on the presenter's window never reached the game. So
+ * native32's synthetic DirectInput is on (remaster_start), and fed here from
+ * the window's real input messages, which Allegro's window thread reads
+ * through this PeekMessageA: the OS input is real, only its reader differs.
+ * The cursor's place is GetCursorPos (above). */
+/* When the engine sees a click. AGS works out which GUI control is under the
+ * mouse each frame and acts on a press only for the control it found then;
+ * Allegro's windowed mouse is updated from its window thread, which runs
+ * lifted code under native32's one machine lock, so it can be a frame or two
+ * behind. A press that comes with a jump of the cursor (netlab's clicks, a
+ * fast flick, the pad's A) was judged against the old place and dropped, and
+ * a press and release inside one frame of drawing were never seen at all.
+ * So a press waits until the cursor has been still for BUTTON_SETTLE_MS, and
+ * a click is held down for at least BUTTON_HOLD_MS. */
+#define BUTTON_SETTLE_MS 100
+#define BUTTON_HOLD_MS 80
+static DWORD g_moved_at, g_btn_down_at[3];
+static VOID CALLBACK button_timer(PVOID arg, BOOLEAN unused) {
+    (void)unused;
+    native32_input_button((int)(intptr_t)arg & 3, (int)(intptr_t)arg >> 2);
+}
+static void button_at(int b, int down, DWORD delay) {
+    HANDLE t;
+    if (!delay || !CreateTimerQueueTimer(&t, NULL, button_timer, (PVOID)(intptr_t)(b | down << 2),
+                                         delay, 0, WT_EXECUTEONLYONCE))
+        native32_input_button(b, down);
+}
+static void button(int b, int down) {
+    DWORD now = GetTickCount();
+    if (down) {
+        DWORD still = now - g_moved_at, wait = still < BUTTON_SETTLE_MS ? BUTTON_SETTLE_MS - still : 0;
+        g_btn_down_at[b] = now + wait;
+        button_at(b, 1, wait);
+    } else {
+        DWORD due = g_btn_down_at[b] + BUTTON_HOLD_MS;
+        button_at(b, 0, (LONG)(due - now) > 0 ? due - now : 0);
+    }
+}
+
+static void feed_input(const MSG* m) {
+    static int log = -1;
+    if (log < 0) log = getenv("DUSTBOWL_LOG_INPUT") != NULL;
+    if (log && m->message != WM_MOUSEMOVE && m->message >= WM_KEYFIRST && m->message <= WM_MOUSELAST)
+        printf("[input] msg 0x%04X wp 0x%X lp 0x%08lX\n", m->message, (unsigned)m->wParam, (unsigned long)m->lParam);
+    switch (m->message) {
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: button(0, 1); break;
+    case WM_LBUTTONUP: button(0, 0); break;
+    case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: button(1, 1); break;
+    case WM_RBUTTONUP: button(1, 0); break;
+    case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: button(2, 1); break;
+    case WM_MBUTTONUP: button(2, 0); break;
+    case WM_MOUSEWHEEL: native32_input_mouse(0, 0, (short)HIWORD(m->wParam)); break;
+    case WM_MOUSEMOVE: g_moved_at = GetTickCount(); break;
+    case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP: {
+        int dik = (int)((m->lParam >> 16) & 0x7F) | (m->lParam & (1 << 24) ? 0x80 : 0);
+        if (m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN) {
+            if (!(m->lParam & (1 << 30))) native32_input_key(dik, 1);   /* not the repeats */
+        } else {
+            native32_input_key(dik, 0);
+        }
+        break;
+    }
+    }
+}
+
 /* F9-F12, Alt+Enter and the menu's right-click are the presenter's alone,
  * and WM_PRESENT_FRAME is the host's (take). Allegro's window thread reads
  * its messages here. */
@@ -233,11 +301,39 @@ static void shim_PeekMessageA(void) {
             show_frame(m->hwnd);
             continue;
         }
-        if (!(how & PM_REMOVE) || !present_takes_message(m)) break;
+        if (!(how & PM_REMOVE)) break;
+        if (!present_takes_message(m)) {
+            if (g_remaster && m->hwnd == dustbowl_window()) feed_input(m);
+            break;
+        }
         TranslateMessage(m);
         DispatchMessageA(m);
     }
     g_esp += 4 + 5 * 4;
+}
+
+/* Allegro's window thread peeks with PM_NOREMOVE and takes each message with
+ * GetMessageA: the same filtering. It waits, so the machine is given up. */
+static void shim_GetMessageA(void) {
+    MSG* m = (MSG*)(uintptr_t)ARG(0);
+    HWND h = (HWND)(uintptr_t)ARG(1);
+    UINT lo = ARG(2), hi = ARG(3);
+    BOOL r;
+    for (;;) {
+        int held = mach_release();
+        r = GetMessageA(m, h, lo, hi);
+        mach_reacquire(held);
+        if (r <= 0) break;
+        if (m->message == WM_PRESENT_FRAME) { show_frame(m->hwnd); continue; }
+        if (!present_takes_message(m)) {
+            if (g_remaster && m->hwnd == dustbowl_window()) feed_input(m);
+            break;
+        }
+        TranslateMessage(m);
+        DispatchMessageA(m);
+    }
+    g_eax = (uint32_t)r;
+    g_esp += 4 + 4 * 4;
 }
 
 native32_shim_t g_remaster_shims[] = {
@@ -246,6 +342,7 @@ native32_shim_t g_remaster_shims[] = {
     { "MoveWindow", shim_MoveWindow },
     { "SetWindowPos", shim_SetWindowPos },
     { "PeekMessageA", shim_PeekMessageA },
+    { "GetMessageA", shim_GetMessageA },
 };
 int g_remaster_nshims = sizeof g_remaster_shims / sizeof g_remaster_shims[0];
 
@@ -269,29 +366,21 @@ static void pad_cursor(void) {
                  o.y + r.top + (int)(g_py * (r.bottom - r.top) / g_frame.h));
 }
 
-static void pad_button(unsigned down, unsigned up, unsigned bit, DWORD press, DWORD release) {
-    INPUT in = { INPUT_MOUSE };
-    if (!((down | up) & bit)) return;
-    in.mi.dwFlags = down & bit ? press : release;
-    SendInput(1, &in, sizeof in);
+static void pad_button(unsigned down, unsigned up, unsigned bit, int b) {
+    if ((down | up) & bit) button(b, (down & bit) != 0);
 }
 
-static void pad_key(unsigned down, unsigned up, unsigned bit, WORD vk) {
-    INPUT in = { INPUT_KEYBOARD };
-    if (!((down | up) & bit)) return;
-    in.ki.wVk = vk;
-    in.ki.wScan = (WORD)MapVirtualKeyA(vk, 0);
-    in.ki.dwFlags = up & bit ? KEYEVENTF_KEYUP : 0;
-    SendInput(1, &in, sizeof in);
+static void pad_key(unsigned down, unsigned up, unsigned bit, int dik) {
+    if ((down | up) & bit) native32_input_key(dik, (down & bit) != 0);
 }
 
-/* Once a frame, on the window's thread. Real input (SendInput): the engine
- * reads the mouse buttons and keys through DirectInput, which a posted
- * message does not reach. Only while the game's window is in front. */
+/* Once a frame, on the window's thread. The buttons go to native32's
+ * synthetic DirectInput, as the mouse's do; the pointer is the real cursor,
+ * moved only while the game's window is in front. */
 static void pad_frame(void) {
     present_pad p;
     HWND w = dustbowl_window();
-    if (!g_pad_on || !w || GetForegroundWindow() != w || !present_pad_read(&p)) return;
+    if (!g_pad_on || !w || !present_pad_read(&p)) return;
     const double dz = 0.2;
     double sx = fabs(p.lx) > fabs(p.rx) ? p.lx : p.rx, sy = fabs(p.ly) > fabs(p.ry) ? p.ly : p.ry;
     if (g_px < 0) g_px = g_frame.w / 2.0, g_py = g_frame.h / 2.0;
@@ -300,15 +389,15 @@ static void pad_frame(void) {
         g_px += sx * fabs(sx) * k, g_py += sy * fabs(sy) * k;
         g_px = g_px < 0 ? 0 : g_px > g_frame.w - 1 ? g_frame.w - 1 : g_px;
         g_py = g_py < 0 ? 0 : g_py > g_frame.h - 1 ? g_frame.h - 1 : g_py;
-        pad_cursor();
+        if (GetForegroundWindow() == w) pad_cursor();
     }
     unsigned b = p.buttons, down = b & ~g_held, up = g_held & ~b;
-    if (down & (PRESENT_PAD_A | PRESENT_PAD_B | PRESENT_PAD_Y)) pad_cursor();
-    pad_button(down, up, PRESENT_PAD_A, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP);
-    pad_button(down, up, PRESENT_PAD_B, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP);
-    pad_button(down, up, PRESENT_PAD_Y, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP);
-    pad_key(down, up, PRESENT_PAD_START, VK_ESCAPE);
-    pad_key(down, up, PRESENT_PAD_BACK, VK_TAB);
+    if ((down & (PRESENT_PAD_A | PRESENT_PAD_B | PRESENT_PAD_Y)) && GetForegroundWindow() == w) pad_cursor();
+    pad_button(down, up, PRESENT_PAD_A, 0);
+    pad_button(down, up, PRESENT_PAD_B, 1);
+    pad_button(down, up, PRESENT_PAD_Y, 2);
+    pad_key(down, up, PRESENT_PAD_START, 0x01);   /* DIK_ESCAPE */
+    pad_key(down, up, PRESENT_PAD_BACK, 0x0F);    /* DIK_TAB */
     g_held = b;
 }
 
@@ -316,6 +405,7 @@ static void pad_frame(void) {
 
 void remaster_start(void) {
     InitializeCriticalSection(&g_mirror_cs);
+    if (g_remaster) native32_input_synthetic(1);   /* fed by feed_input and the pad */
     native32_on_present_take(take);   /* the mirror, in --classic too (for --shot) */
     if (!g_remaster) return;
     g_pad_on = present_ini_int("display", "pad", 1) != 0;

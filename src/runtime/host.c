@@ -118,6 +118,21 @@ void recomp_not_lifted(uint32_t va) {
 
 recomp_func_t recomp_lookup_manual(uint32_t va) { (void)va; return NULL; }
 
+/* DUSTBOWL_SCRIPT_TRACE=1 in a trace build (-DDUSTBOWL_TRACE=ON): each game
+ * script function the engine queues or calls, by name. The engine's own
+ * entry points, read from its code: 0x475D70 and 0x475CD0 queue a function
+ * (its name in esi), 0x475AF0 calls one (the name its first argument). */
+static void script_trace(uint32_t va) {
+    const char* nm = NULL;
+    if (va == 0x00475D70u || va == 0x00475CD0u) nm = (const char*)(uintptr_t)g_esi;
+    else if (va == 0x00475AF0u) nm = (const char*)(uintptr_t)MEM32(g_esp + 4);
+    if (!nm || IsBadStringPtrA(nm, 64)) return;
+    if (va == 0x00475D70u && !IsBadReadPtr((void*)(uintptr_t)g_ecx, 8) && !IsBadReadPtr((void*)(uintptr_t)MEM32(g_esp + 8), 8))
+        printf("[script] %08X %.64s (%d, %d)\n", va, nm, (int)MEM32(g_ecx + 4), (int)MEM32(MEM32(g_esp + 8) + 4));
+    else
+        printf("[script] %08X %.64s\n", va, nm);
+}
+
 static LONG CALLBACK crash(EXCEPTION_POINTERS* ep) {
     static volatile LONG once;
     EXCEPTION_RECORD* r = ep->ExceptionRecord;
@@ -477,6 +492,8 @@ static int host_main(int argc, char** argv) {
     for (int i = 0; i < (int)(sizeof g_shims / sizeof g_shims[0]); i++) shims[nshims++] = g_shims[i];
     for (int i = 0; g_remaster && i < g_remaster_nshims; i++) shims[nshims++] = g_remaster_shims[i];
     int missing = native32_modules_bind(shims, nshims);
+    if (getenv("NATIVE32_LOG_DD"))   /* ponytail: bring-up check, the IAT slot of DDRAW!DirectDrawCreate */
+        fprintf(stderr, "[host] DirectDrawCreate IAT %08X, shim %08X\n", MEM32(0x005AA008), native32_shim_va("DirectDrawCreate"));
     if (missing) fprintf(stderr, "warning: %d imports unresolved\n", missing);
     IMAGE_NT_HEADERS32* nt = (IMAGE_NT_HEADERS32*)(uintptr_t)(EXE_BASE + MEM32(EXE_BASE + 0x3C));
     uint32_t entry = EXE_BASE + nt->OptionalHeader.AddressOfEntryPoint;
@@ -486,6 +503,7 @@ static int host_main(int argc, char** argv) {
     }
     if (!SetCurrentDirectoryA(g_game_dir)) { fprintf(stderr, "cannot enter %s\n", g_game_dir); return 1; }
     native32_on_present(on_present);
+    if (getenv("DUSTBOWL_SCRIPT_TRACE")) recomp_trace_extra = script_trace;
     remaster_start();
     if (g_watchdog_s) CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
     if (g_shots) CloseHandle(CreateThread(NULL, 0, shot_thread, NULL, 0, NULL));
