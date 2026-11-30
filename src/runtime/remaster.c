@@ -51,16 +51,31 @@ static void pad_frame(void);
 
 /* What the window would show: a blit can carry only a rectangle of the
  * frame, so each blit's rectangle is copied into a mirror of the window and
- * the mirror is what is shown. */
+ * the mirror is what is shown.
+ *
+ * Shown on the window's own thread, not in the blit. Allegro's window belongs
+ * to a thread of its own, and Allegro blits holding its graphics lock; the
+ * presenter's first frame takes the window over (styles, place, procedure),
+ * which sends that thread messages, and Allegro's procedure answers some of
+ * them by taking the same lock: the two threads waited on each other. So the
+ * blit posts WM_PRESENT_FRAME and the window thread's PeekMessageA (below)
+ * shows the mirror. */
+#define WM_PRESENT_FRAME (WM_APP + 0x2B1)
 static uint8_t* g_mirror;
 static int g_mw, g_mh, g_mbpp;
+static CRITICAL_SECTION g_mirror_cs;
+static volatile LONG g_frame_due;
 
 static int take(void* surface, int version, const void* src_rect) {
     HWND w = dustbowl_window();
     IDirectDrawSurface7* s7 = NULL;
     if (!w) return 0;
-    if (version == 7) IDirectDrawSurface7_AddRef(s7 = (IDirectDrawSurface7*)surface);
-    else IUnknown_QueryInterface((IUnknown*)surface, &IID_IDirectDrawSurface7, (void**)&s7);
+    if (version == 7) {
+        s7 = (IDirectDrawSurface7*)surface;
+        IDirectDrawSurface7_AddRef(s7);
+    } else {
+        IUnknown_QueryInterface((IUnknown*)surface, &IID_IDirectDrawSurface7, (void**)&s7);
+    }
     if (!s7) return 0;
     DDSURFACEDESC2 d;
     memset(&d, 0, sizeof d);
@@ -71,6 +86,7 @@ static int take(void* surface, int version, const void* src_rect) {
         if (bpp == 16 || bpp == 32) {
             int mw = (int)d.dwWidth, mh = (int)d.dwHeight, bytes = bpp / 8;
             RECT r = { 0, 0, mw, mh };
+            EnterCriticalSection(&g_mirror_cs);
             if (!g_mirror || mw != g_mw || mh != g_mh || bpp != g_mbpp) {   /* new: all of it */
                 free(g_mirror);
                 g_mirror = (uint8_t*)malloc((size_t)mw * mh * bytes);
@@ -86,14 +102,36 @@ static int take(void* surface, int version, const void* src_rect) {
                 present_frame f = { g_mirror, mw, mh, bpp, mw * bytes, NULL, 0, 0 };   /* square pixels */
                 g_frame = f;
                 dustbowl_frame(g_mirror, mw, mh, bpp);   /* --shot, --record (host.c) */
-                if (g_remaster) shown = present_show(w, &f);
+                shown = g_remaster;
             }
+            LeaveCriticalSection(&g_mirror_cs);
         }
         IDirectDrawSurface7_Unlock(s7, NULL);
     }
     IDirectDrawSurface7_Release(s7);
-    if (shown) pad_frame();
+    if (shown && !InterlockedExchange(&g_frame_due, 1)) PostMessageA(w, WM_PRESENT_FRAME, 0, 0);
     return shown;
+}
+
+/* On the window's thread: the mirror, copied out under its lock (Allegro may
+ * be blitting), then to the presenter with the machine given up. */
+static void show_frame(HWND w) {
+    static uint8_t* px;
+    static size_t cap;
+    present_frame f;
+    InterlockedExchange(&g_frame_due, 0);
+    EnterCriticalSection(&g_mirror_cs);
+    f = g_frame;
+    size_t n = (size_t)f.pitch * f.h;
+    if (f.px && n > cap) { free(px); px = (uint8_t*)malloc(cap = n); }
+    if (f.px && px) memcpy(px, f.px, n);
+    LeaveCriticalSection(&g_mirror_cs);
+    if (!f.px || !px) return;
+    f.px = px;
+    int held = mach_release();
+    present_show(w, &f);
+    mach_reacquire(held);
+    pad_frame();
 }
 
 /* A client point of the game's window in frame pixels, held to the picture. */
@@ -149,24 +187,53 @@ static void shim_SetCursorPos(void) {
     g_esp += 4 + 2 * 4;
 }
 
+/* Allegro's window belongs to its own thread, and moving it sends that thread
+ * messages its (lifted) window procedure answers: the real call is made with
+ * the machine given up, as native32's bridge does for an import, or the two
+ * threads wait on each other. The arguments are read first. */
 static void shim_MoveWindow(void) {
-    if (OWNED(ARG(0))) g_eax = TRUE;
-    else g_eax = MoveWindow((HWND)(uintptr_t)ARG(0), ARG(1), ARG(2), ARG(3), ARG(4), ARG(5));
+    HWND w = (HWND)(uintptr_t)ARG(0);
+    int x = ARG(1), y = ARG(2), cx = ARG(3), cy = ARG(4);
+    BOOL repaint = ARG(5), r = TRUE;
+    if (!OWNED(w)) {
+        int held = mach_release();
+        r = MoveWindow(w, x, y, cx, cy, repaint);
+        mach_reacquire(held);
+    }
+    g_eax = r;
     g_esp += 4 + 6 * 4;
 }
 
 static void shim_SetWindowPos(void) {
-    if (OWNED(ARG(0))) g_eax = TRUE;
-    else g_eax = SetWindowPos((HWND)(uintptr_t)ARG(0), (HWND)(uintptr_t)ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), ARG(6));
+    HWND w = (HWND)(uintptr_t)ARG(0), after = (HWND)(uintptr_t)ARG(1);
+    int x = ARG(2), y = ARG(3), cx = ARG(4), cy = ARG(5);
+    UINT flags = ARG(6);
+    BOOL r = TRUE;
+    if (!OWNED(w)) {
+        int held = mach_release();
+        r = SetWindowPos(w, after, x, y, cx, cy, flags);
+        mach_reacquire(held);
+    }
+    g_eax = r;
     g_esp += 4 + 7 * 4;
 }
 
-/* F9-F12, Alt+Enter and the menu's right-click are the presenter's alone. */
+/* F9-F12, Alt+Enter and the menu's right-click are the presenter's alone,
+ * and WM_PRESENT_FRAME is the host's (take). Allegro's window thread reads
+ * its messages here. */
 static void shim_PeekMessageA(void) {
     MSG* m = (MSG*)(uintptr_t)ARG(0);
+    HWND h = (HWND)(uintptr_t)ARG(1);
+    UINT lo = ARG(2), hi = ARG(3), how = ARG(4);
     for (;;) {
-        g_eax = PeekMessageA(m, (HWND)(uintptr_t)ARG(1), ARG(2), ARG(3), ARG(4));
-        if (!g_eax || !(ARG(4) & PM_REMOVE) || !present_takes_message(m)) break;
+        g_eax = PeekMessageA(m, h, lo, hi, how);
+        if (!g_eax) break;
+        if (m->message == WM_PRESENT_FRAME) {
+            if (!(how & PM_REMOVE)) PeekMessageA(m, m->hwnd, WM_PRESENT_FRAME, WM_PRESENT_FRAME, PM_REMOVE);
+            show_frame(m->hwnd);
+            continue;
+        }
+        if (!(how & PM_REMOVE) || !present_takes_message(m)) break;
         TranslateMessage(m);
         DispatchMessageA(m);
     }
@@ -218,7 +285,7 @@ static void pad_key(unsigned down, unsigned up, unsigned bit, WORD vk) {
     SendInput(1, &in, sizeof in);
 }
 
-/* Once a frame, on the game's thread. Real input (SendInput): the engine
+/* Once a frame, on the window's thread. Real input (SendInput): the engine
  * reads the mouse buttons and keys through DirectInput, which a posted
  * message does not reach. Only while the game's window is in front. */
 static void pad_frame(void) {
@@ -248,6 +315,7 @@ static void pad_frame(void) {
 /* ---- start --------------------------------------------------------------- */
 
 void remaster_start(void) {
+    InitializeCriticalSection(&g_mirror_cs);
     native32_on_present_take(take);   /* the mirror, in --classic too (for --shot) */
     if (!g_remaster) return;
     g_pad_on = present_ini_int("display", "pad", 1) != 0;

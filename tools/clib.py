@@ -5,6 +5,7 @@ of contents is obfuscated with a seeded pseudo-random byte stream.
 
     py -3 tools/clib.py <game>/Dustbowl.exe              # the table of contents
     py -3 tools/clib.py <game>/Dustbowl.exe game28.dta out.dta
+    py -3 tools/clib.py --engine <game>/Dustbowl.exe work/Dustbowl.exe   # the PE part alone (setup)
 """
 import struct
 import sys
@@ -58,7 +59,20 @@ def read(path):
     return d, base, libs, list(zip(names, offs, lens, which))
 
 
+def engine(src, out):
+    """The engine's image: Dustbowl.exe up to where its appended library starts."""
+    d = open(src, 'rb').read()
+    if d[:2] != b'MZ' or d[-12:] != b'CLIB\x01\x02\x03\x04SIGE':
+        sys.exit('%s: not an AGS game exe (no CLIB footer)' % src)
+    base = struct.unpack_from('<I', d, len(d) - 16)[0]
+    open(out, 'wb').write(d[:base])
+    print('engine: %d bytes of %s -> %s' % (base, src, out))
+
+
 if __name__ == '__main__':
+    if sys.argv[1] == '--engine':
+        engine(sys.argv[2], sys.argv[3])
+        sys.exit(0)
     d, base, libs, files = read(sys.argv[1])
     if len(sys.argv) == 4:
         for name, off, ln, w in files:

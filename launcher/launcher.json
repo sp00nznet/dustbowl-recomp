@@ -1,0 +1,19 @@
+{
+  "title": "Dustbowl",
+  "repo": "sp00nznet/dustbowl-recomp",
+  "accent": "#c8843a",
+  "note": {
+    "windows": "Needs your own Dustbowl from Steam (app 367110), found in your Steam libraries by itself, or choose its folder. Setup copies the game and cuts the engine out of Dustbowl.exe on your machine; nothing is downloaded or shared. The first build takes 5 to 20 minutes and about 1 GB. Python (with pefile and capstone), Git and the Visual Studio Build Tools (about 3 GB) are installed if they are missing.",
+    "default": "Windows only for now: the host runs on pcrecomp's native32, which needs Windows' DirectDraw."
+  },
+  "game": {
+    "name": "Dustbowl",
+    "files": ["Dustbowl.exe|audio.vox"]
+  },
+  "sources": [{ "repo": "sp00nznet/pcrecomp", "ref": "main", "dir": "pcrecomp" }],
+  "setup": {
+    "windows": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools\setup.ps1", "-Yes", "-Game", "{game}"],
+    "default": ["sh", "setup.sh"]
+  },
+  "play": "Dustbowl (recomp).cmd"
+}

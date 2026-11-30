@@ -419,6 +419,7 @@ static int host_main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--click") && i + 1 < argc) { if (!add_input(argv[++i], 1)) return 1; }
         else if (!strcmp(argv[i], "--move") && i + 1 < argc) { if (!add_input(argv[++i], 2)) return 1; }
         else if (!strcmp(argv[i], "--record") && i + 1 < argc) GetFullPathNameA(argv[++i], MAX_PATH, g_record, NULL);
+        else if (!strcmp(argv[i], "--env") && i + 1 < argc) _putenv(argv[++i]);   /* K=V: native32's log knobs */
         else if (!strcmp(argv[i], "--native-trace")) native32_trace_native = 1;
         else if (!strcmp(argv[i], "--stats")) g_stats = 1;
         else if (!strcmp(argv[i], "--close") && i + 1 < argc) g_close_s = strtoul(argv[++i], NULL, 0);
@@ -435,6 +436,7 @@ static int host_main(int argc, char** argv) {
                    "              [--close S] [--saves DIR (default: saves beside the program)]\n"
                    "              [--key VK@S] [--click X,Y@S] [--click X,Y,X2,Y2@S] [--move X,Y@S]\n"
                    "              [--args \"<the game's switches>\"] [--native-trace] [--native-trace-at S] [--callbacks]\n"
+                   "              [--env K=V (set before native32 starts: its NATIVE32_* logs)]\n"
                    "  --game: the game folder setup made (game\\: Dustbowl.exe, acsetup.cfg, audio.vox);\n"
                    "  --exe: the engine's image (setup writes work\\Dustbowl.exe). Settings: dustbowl.ini.\n");
             recomp_trace_help();
