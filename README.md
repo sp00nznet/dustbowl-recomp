@@ -9,7 +9,7 @@ a 32-bit Windows program; the game's own data and compiled scripts are read
 from your copy, as the original reads them. It's not an emulator, and not a
 reimplementation.
 
-![The intro](docs/screenshots/intro.png)
+![In the game: West's room, day 1](docs/screenshots/in-game.png)
 
 ## What the remaster adds
 
@@ -110,13 +110,13 @@ The command line also has test switches (`--headless`, `--shot S FILE.bmp`,
 
 ## Status
 
-**In progress: playable from the title into the game, on Windows.**
+**0.1.0-dev, early: playable from the title into the first room, on Windows.**
 
 | | |
 |---|---|
 | Game | `Dustbowl.exe` from the Steam release (AGS 3.3.3.0, 2014-12-31; game version 1.4.3) |
 | Lifted to C | 15,643 functions, 0 errors (96.7% of the code cataloged) |
-| Reaches | the publisher's splash, the title, a new game, the Hub (name, class, difficulty), the intro |
+| Reaches | the publisher's splash, the title, a new game, the Hub (name, class, difficulty), the intro, the opening cutscene, West's room: walking, and a crate opened |
 | Speed | 40 frames a second (the game's own speed), unoptimized C |
 | Checked with | real mouse and keyboard on a test VM (netlab) |
 | Not checked yet | sound by ear, the pad on a real controller, Steam achievements, a saved game loaded |
@@ -127,8 +127,10 @@ Captured from the recompiled game on a test VM, driven with real mouse input.
 
 | | |
 |---|---|
-| ![The title](docs/screenshots/title.png) | ![The Hub](docs/screenshots/hub.png) |
-| ![The intro](docs/screenshots/intro.png) | |
+| ![The title](docs/screenshots/title.png) | ![The Hub: name, class, difficulty](docs/screenshots/hub.png) |
+| ![The intro](docs/screenshots/intro.png) | ![The opening cutscene](docs/screenshots/first-room-cutscene.png) |
+| ![West walks to the click](docs/screenshots/walking.png) | ![The crate, opened](docs/screenshots/crate.png) |
+| ![F11: borderless fullscreen](docs/screenshots/fullscreen-f11.png) | ![F12: CRT scaling](docs/screenshots/scaling-crt.png) |
 
 ## Documentation
 
@@ -140,7 +142,7 @@ Captured from the recompiled game on a test VM, driven with real mouse input.
 - [ROADMAP.md](ROADMAP.md), [CHANGELOG.md](CHANGELOG.md), [NOTICE.md](NOTICE.md)
 
 Built on pcrecomp; the toolkit change this game needed is pcrecomp's
-IDirectDraw2 primary fix (see CHANGELOG.md).
+IDirectDraw2 primary fix, pcrecomp #232.
 
 ## License
 

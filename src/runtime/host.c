@@ -492,8 +492,6 @@ static int host_main(int argc, char** argv) {
     for (int i = 0; i < (int)(sizeof g_shims / sizeof g_shims[0]); i++) shims[nshims++] = g_shims[i];
     for (int i = 0; g_remaster && i < g_remaster_nshims; i++) shims[nshims++] = g_remaster_shims[i];
     int missing = native32_modules_bind(shims, nshims);
-    if (getenv("NATIVE32_LOG_DD"))   /* ponytail: bring-up check, the IAT slot of DDRAW!DirectDrawCreate */
-        fprintf(stderr, "[host] DirectDrawCreate IAT %08X, shim %08X\n", MEM32(0x005AA008), native32_shim_va("DirectDrawCreate"));
     if (missing) fprintf(stderr, "warning: %d imports unresolved\n", missing);
     IMAGE_NT_HEADERS32* nt = (IMAGE_NT_HEADERS32*)(uintptr_t)(EXE_BASE + MEM32(EXE_BASE + 0x3C));
     uint32_t entry = EXE_BASE + nt->OptionalHeader.AddressOfEntryPoint;

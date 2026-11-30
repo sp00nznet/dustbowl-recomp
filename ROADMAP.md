@@ -2,8 +2,9 @@
 
 ## Next
 
-- **Play it through.** The splash, the title, a new game, the Hub and the intro are checked.
-  Next: the first location, walking, the action menu, combat, crafting, a save and a load.
+- **Play it through.** The splash, the title, a new game, the Hub, the intro, the opening
+  cutscene and West's room (walking, a crate) are checked. Next: the action menu, leaving the
+  Hub, combat, crafting, a save and a load.
 - **Sound by ear.** Every test run so far was muted.
 - **The pad on a real controller.** The mapping is written (`remaster.c`) and untested on
   hardware: the test VMs have no controller.
