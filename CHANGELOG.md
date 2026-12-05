@@ -5,6 +5,8 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-04
+
 ### Added
 
 - Dustbowl (the Steam release) recompiled on pcrecomp's native32: the AGS 3.3.3 engine, cut
@@ -33,8 +35,11 @@ versions follow [SemVer](https://semver.org/).
   queues or calls, by name.
 - `Setup.cmd` / `tools/setup.ps1` (finds the game in the Steam libraries, copies it, sets the
   copy's driver, cuts the engine, catalogs, lifts, builds, makes the shortcut), `setup.sh`
-  (Windows only for now), `launcher/launcher.json` and the installer workflow (run by hand
-  while the repo is private).
+  (Windows only for now), `launcher/launcher.json` and the installer workflow (an installer on
+  every push to `main`, a release file on a `v*` tag).
+- Setup checked the way the launcher runs it (`RECOMP_LAUNCHER=1`, `-Yes`, `-Game`) from a fresh
+  clone on a test VM with Visual Studio's Build Tools: 12 minutes; `Dustbowl (recomp).cmd` then
+  starts the game to the publisher's splash.
 - `docs/survey.md`, `docs/ags-to-c.md` (the script-to-C route as a toolkit) and `docs/3ds.md`.
 
 Needs pcrecomp #232 (native32: a primary made through IDirectDraw2 is primed as the version 1

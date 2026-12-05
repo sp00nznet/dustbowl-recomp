@@ -35,6 +35,20 @@ You need **your own copy** of *Dustbowl* from Steam (app 367110).
 - Everything is built on your machine from your copy.
 - Setup finds the game in your Steam libraries by itself.
 
+### The installer
+
+1. Download `Dustbowl-Recomp-Installer-windows-x64.exe` from the
+   [latest release](https://github.com/sp00nznet/dustbowl-recomp/releases). It isn't
+   signed: if Windows SmartScreen asks, click **More info**, **Run anyway**.
+2. It finds Dustbowl in your Steam libraries (or choose its folder), then
+   **Build**. It downloads this repository and pcrecomp, installs Python, Git
+   and the Visual Studio Build Tools if they are missing, and runs the setup
+   script below with a progress bar. The first build takes 5 to 20 minutes.
+3. Click **Play**.
+
+It is [recomp-launcher](https://github.com/sp00nznet/recomp-launcher) with
+this repository's `launcher/launcher.json`; nothing of the game is in it.
+
 ### The setup script
 
 1. Download this repository (the green **Code** button, then **Download ZIP**)
@@ -110,7 +124,7 @@ The command line also has test switches (`--headless`, `--shot S FILE.bmp`,
 
 ## Status
 
-**0.1.0-dev, early: playable from the title into the first room, on Windows.**
+**v0.1.0, early: playable from the title into the first room, on Windows.**
 
 | | |
 |---|---|
